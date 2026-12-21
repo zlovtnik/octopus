@@ -3,14 +3,16 @@ package com.sslproxy.coordinator.kafka
 import com.sslproxy.coordinator.config.KafkaCfg
 import com.sslproxy.coordinator.domain.BrokerConsumerContract
 import com.sslproxy.coordinator.postgres.PostgresResult
-import munit.FunSuite
+import fs2.kafka.Headers
+import munit.CatsEffectSuite
 import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.{InvalidReplicationFactorException, TopicExistsException}
 
+import java.nio.charset.StandardCharsets.UTF_8
 import java.util.concurrent.ExecutionException
 
-class LockedTopicConsumerSuite extends FunSuite:
+class LockedTopicConsumerSuite extends CatsEffectSuite:
   private val ScanGroup = "octopus-scan-v1"
   private val ScanTopic = "sync.scan.request"
 
@@ -50,6 +52,30 @@ class LockedTopicConsumerSuite extends FunSuite:
     assertEquals(LockedTopicConsumer.validateAssignments(ScanTopic, List.empty), Right(()))
     assertEquals(LockedTopicConsumer.validateAssignments(ScanTopic, expected), Right(()))
     assert(LockedTopicConsumer.validateAssignments(ScanTopic, unexpected).isLeft)
+
+  test("locked consumer distinguishes missing keys from empty and nonempty keys"):
+    val settings = KafkaComponents.consumerSettings(kafkaConfig, ScanGroup)
+
+    settings.keyDeserializer.use: deserializer =>
+      for
+        missing <- deserializer.deserialize(ScanTopic, Headers.empty, null)
+        empty <- deserializer.deserialize(ScanTopic, Headers.empty, Array.emptyByteArray)
+        present <- deserializer.deserialize(ScanTopic, Headers.empty, "key".getBytes(UTF_8))
+      yield
+        assertEquals(Option(missing), None)
+        assertEquals(Option(empty), Some(""))
+        assertEquals(Option(present), Some("key"))
+
+  test("locked consumer passes a tombstone to the record policy"):
+    val settings = KafkaComponents.consumerSettings(kafkaConfig, ScanGroup)
+
+    settings.valueDeserializer.use: deserializer =>
+      for
+        tombstone <- deserializer.deserialize(ScanTopic, Headers.empty, null)
+        value <- deserializer.deserialize(ScanTopic, Headers.empty, "{}".getBytes(UTF_8))
+      yield
+        assertEquals(Option(tombstone), None)
+        assertEquals(value, "{}")
 
   test("topic provisioning accepts an already-existing topic race only"):
     assert(

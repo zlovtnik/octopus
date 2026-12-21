@@ -144,7 +144,9 @@ object KafkaComponents:
     cfg: KafkaCfg,
     groupId: String
   ): ConsumerSettings[IO, String, String] =
-    ConsumerSettings[IO, String, String]
+    // Preserve absent keys and tombstones for the locked record policy.
+    val nullableString = Deserializer.string[IO].option.map(_.orNull)
+    ConsumerSettings[IO, String, String](nullableString, nullableString)
       .withBootstrapServers(cfg.bootstrapServers)
       .withGroupId(groupId)
       .withAutoOffsetReset(AutoOffsetReset.Earliest)
